@@ -2,7 +2,7 @@
 
 Runs ORI's [Opulent Voice](https://github.com/OpenResearchInstitute) modem on any SoapySDR radio (B210, bladeRF, LimeSDR and others), and carries a patch that lets the modem's live receiver work at much weaker signals.
 
-**Status:** tested in simulation only. No transmission and no off-air reception has been tried yet. This is an independent hobby project, not an ORI release.
+**Status:** tested in simulation and over one 3 m indoor radio path at 925.5 MHz (see `notes/receiver.md`). Voice has not been tried on the air. This is an independent hobby project, not an ORI release.
 
 ## Contents
 
