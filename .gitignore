@@ -1,0 +1,11 @@
+# third-party clones, built files, local logs and working notes
+ref/
+run/
+build/
+rx-study/
+STATUS.md
+THREAD.md
+notes/*
+!notes/receiver.md
+opv-soapy/opv-soapy
+__pycache__/
