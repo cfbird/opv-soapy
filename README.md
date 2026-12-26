@@ -1,6 +1,6 @@
 # opv-soapy
 
-Runs ORI's [Opulent Voice](https://github.com/OpenResearchInstitute) modem on any SoapySDR radio (B210, bladeRF, LimeSDR and others), and carries a patch that lets the modem's live receiver work at much weaker signals. It also has a complete Opulent Voice receiver in VHDL that runs inside a USRP B210.
+Runs ORI's [Opulent Voice](https://github.com/OpenResearchInstitute) modem on any SoapySDR radio (B210, bladeRF, LimeSDR and others), and carries a patch that lets the modem's live receiver work at much weaker signals. A receiver that runs inside a radio's FPGA is in its own repository, [opv-fpga](https://github.com/cfbird/opv-fpga).
 
 **Status:** tested in simulation and over one 3 m indoor radio path at 925.5 MHz, including a headless Raspberry Pi 5 as the receiver and the B210's FPGA as the receiver. Longer distances and live voice on the air have not been tried. This is an independent hobby project, not an ORI release.
 
@@ -11,7 +11,6 @@ Runs ORI's [Opulent Voice](https://github.com/OpenResearchInstitute) modem on an
 | `opv-soapy/` | bridge between `opv-modem` and a radio, with a software channel for testing |
 | `patches/` | changes to ORI's `opv-cxx-demod` (commit f12fddf) |
 | `field/` | portable receiver for a Raspberry Pi with a phone page, and remote start/stop of the transmitter ([how to use it](field/README.md)) |
-| `fpga/` | receiver in VHDL for the B210, and a fix for ORI's VHDL codec ([overview and how to build](fpga/README.md)) |
 | `tests/` | `rx_sweep.py`: noise and carrier offset; `rx_bursts.py`: transmissions that stop abruptly |
 | `notes/receiver.md` | what was wrong in the receiver, what changed, what is still open |
 | `get-modem.sh` | fetches ORI's modem and Interlocutor, patches and builds the modem in `build/` |
@@ -50,18 +49,7 @@ Strong cell and TV signals were most likely overloading the bladeRF, so a filter
 
 ## Receiver in the FPGA
 
-The B210's FPGA can decode Opulent Voice by itself: samples go in, finished frames come out, and the computer only reads the result. It uses about 7% of the B210's logic and leaves the normal radio functions in place.
-
-bladeRF x40 to B210, 3 m apart indoors, decoded in the FPGA:
-
-| B210 receive gain | Voice frames received exactly |
-|---|---|
-| 50 | 300 of 300 |
-| 40 | 100 of 100 |
-| 34 | 96 of 100 |
-| 28 | 0 of 100 |
-
-The patched C++ receiver got the same counts from the same samples. The start of a transmission (up to about 45 ms) is lost, so send a preamble frame first. More in [fpga/README.md](fpga/README.md).
+The B210's FPGA can also decode Opulent Voice by itself, so the computer only reads finished frames. Over the same 3 m path it received 300 of 300 voice frames at normal gain, and the patched C++ receiver got the same count from the same samples. The VHDL, the B210 image and a fix for ORI's VHDL codec are in [opv-fpga](https://github.com/cfbird/opv-fpga). Until commit 62f4a4b they were in this repository's `fpga/` folder.
 
 ## Transmitting
 
@@ -69,4 +57,4 @@ Nothing is transmitted without `--allow-tx`. On the air this needs a licensed op
 
 ## Licence
 
-GPL-3.0, the same as `opv-cxx-demod`. Patches to other projects in `fpga/` keep those projects' licences, listed in [fpga/README.md](fpga/README.md).
+GPL-3.0, the same as `opv-cxx-demod`.
