@@ -9,3 +9,6 @@ notes/*
 !notes/receiver.md
 opv-soapy/opv-soapy
 __pycache__/
+fpga/results/
+fpga/b210/local.sh
+*.cf

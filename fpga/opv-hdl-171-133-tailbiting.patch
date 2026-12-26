@@ -1,0 +1,272 @@
+--- a/src/conv_encoder_k7.vhd
++++ b/src/conv_encoder_k7.vhd
+@@ -27,8 +27,9 @@
+ --     G2 = 133 octal = 0x5B = 1011011 binary = x^6 + x^4 + x^3 + x + 1
+ --
+ --   In terms of shift register taps (enc_sr[5:0], newest bit at [0]):
+---     G1 = input XOR sr[3] XOR sr[2] XOR sr[1] XOR sr[0]
+---     G2 = input XOR sr[5] XOR sr[3] XOR sr[2] XOR sr[0]
++--     G1 = input XOR sr[0] XOR sr[1] XOR sr[2] XOR sr[5]
++--     G2 = input XOR sr[1] XOR sr[2] XOR sr[4] XOR sr[5]
++--   A single 1 gives G1 = 1111001, G2 = 1011011.
+ --
+ --   Output order: G1 first (MSB), then G2 (LSB) for each input bit
+ --
+@@ -68,23 +69,12 @@
+ --   multiplexers. Shift registers with fixed-position access are free.
+ --
+ ------------------------------------------------------------------------------------------------------
+--- TRELLIS TERMINATION NOTE
++-- TAIL-BITING NOTE
+ ------------------------------------------------------------------------------------------------------
+---   This encoder does NOT add explicit tail bits (6 zeros to flush the
+---   encoder to the all-zeros state). The trellis is left unterminated.
+---
+---   For Opulent Voice, this is acceptable because:
+---     1. Soft Viterbi decoder handles unterminated trellis gracefully
+---     2. High SNR expected in typical amateur radio conditions
+---     3. Last ~6 bits have slightly reduced protection, not guaranteed errors
+---     4. Interleaver spreads any edge errors across the frame
+---     5. Avoids 6-bit overhead per frame (0.5% efficiency gain)
+---
+---   If strict CCSDS compliance is needed, tail bits could be added by
+---   padding the input buffer with 6 zeros and adjusting frame sizes,
+---   but this is tricky. Adding 6 tail bits would improve FER by ~40% at
+---   marginal SNR (reduces frame errors from ~1.7% to ~1.1% at BER=10^-5).
+---   Requires interleaver resize (67×32 → 68×32) and frame size changes, blech.
++--   The shift register starts with the last six input bits of the frame, so the
++--   encoder starts and ends in the same state. No tail bits are needed, the frame
++--   size does not change, and the bits at the ends of the frame are as well
++--   protected as the rest. Same as opv_codec.hpp in opv-cxx-demod.
+ --
+ ------------------------------------------------------------------------------------------------------
+ -- RESOURCE USAGE
+@@ -200,7 +190,7 @@
+                         -- Parallel load input shift register
+                         in_sr <= input_buffer;
+                         out_sr <= (OTHERS => '0');
+-                        enc_sr <= (OTHERS => '0');
++                        enc_sr <= input_buffer(5 DOWNTO 0);   -- tail-biting: start state = end state
+                         bit_count <= (OTHERS => '0');
+                         busy <= '1';
+                         state <= ENCODE;
+@@ -247,8 +237,9 @@
+                     --g1 := curr_bit; -- for "fake" FEC
+                     --g2 := curr_bit; -- for "fake" FEC, or NOT curr_bit
+ 
+-                    g1 := curr_bit XOR enc_sr(3) XOR enc_sr(2) XOR enc_sr(1) XOR enc_sr(0);
+-                    g2 := curr_bit XOR enc_sr(5) XOR enc_sr(3) XOR enc_sr(2) XOR enc_sr(0);
++                    -- enc_sr(k-1) is the input delayed by k:  171 = delays 0,1,2,3,6   133 = delays 0,2,3,5,6
++                    g1 := curr_bit XOR enc_sr(0) XOR enc_sr(1) XOR enc_sr(2) XOR enc_sr(5);
++                    g2 := curr_bit XOR enc_sr(1) XOR enc_sr(2) XOR enc_sr(4) XOR enc_sr(5);
+                     
+                     -- Update encoder shift register (shift in current bit at LSB)
+                     enc_sr <= enc_sr(4 DOWNTO 0) & curr_bit;
+--- a/src/viterbi_decoder_k7_soft.vhd
++++ b/src/viterbi_decoder_k7_soft.vhd
+@@ -65,17 +65,18 @@
+ --   State        │ Description                              │ Cycles
+ --   ─────────────┼──────────────────────────────────────────┼─────────
+ --   IDLE         │ Wait for start pulse                     │ 1
+---   INITIALIZE   │ Set state 0 metric=0, others=INF         │ 64
+---   ACS_COMPUTE  │ Process all states for all symbols       │ 64×1072
++--   INITIALIZE   │ Set all metrics to 0                     │ 64
++--   ACS_COMPUTE  │ Process all states for all steps         │ 65×1168
+ --   FIND_BEST    │ Search 64 states for minimum metric      │ 64
+ --   TB_FETCH     │ Issue BRAM read for decision bit         │ 1
+ --   TB_USE       │ Use decision, compute next address       │ 1
+ --   COMPLETE     │ Assert done, return to IDLE              │ 1
+ --
+---   Traceback: TB_FETCH/TB_USE alternate for 1072 symbols = 2144 cycles
++--   Steps: 1072 symbols + WRAP (48) more at each end = 1168
++--   Traceback: TB_FETCH/TB_USE alternate for 1168 steps = 2336 cycles
+ --
+---   Total: ~64 + 68608 + 64 + 2144 + 1 ≈ 70,881 cycles
+---   At 61.44 MHz: ~1.15 ms per frame
++--   Total, simulated from start to done: 84,462 cycles
++--   At 61.44 MHz: ~1.4 ms per frame
+ --   Frame period: 40 ms (plenty of time)
+ --
+ ------------------------------------------------------------------------------------------------------
+@@ -97,15 +98,15 @@
+ --     METRIC_WIDTH = SOFT_WIDTH + 12 = 15 bits (with margin)
+ --
+ ------------------------------------------------------------------------------------------------------
+--- UNTERMINATED TRELLIS HANDLING
++-- TAIL-BITING
+ ------------------------------------------------------------------------------------------------------
+---   The encoder does NOT add tail bits, so we don't know the final state.
++--   The encoder starts and ends each frame in the same, unknown state, so the
++--   frame is a ring. All states start with equal metrics, and the decoder goes
++--   round the ring once plus WRAP symbols at each end. By the time it reaches
++--   the frame proper, both the metrics and the traceback have settled.
+ --
+---   Solution: FIND_BEST state searches all 64 states for minimum metric.
+---   The best final state becomes the traceback starting point.
+---
+---   Cost: Slight degradation in last ~6 decoded bits (see conv_encoder_k7.vhd)
+---   Benefit: No frame size overhead, simpler encoder
++--   FIND_BEST picks the state with the lowest metric as the traceback start.
++--   The WRAP decisions at each end are discarded.
+ --
+ ------------------------------------------------------------------------------------------------------
+ -- SOFT WIDTH OPTIONS
+@@ -180,7 +181,8 @@
+         PAYLOAD_BITS     : NATURAL := 134*8;   -- 1072 decoded bits
+         ENCODED_BITS     : NATURAL := 268*8;   -- 2144 encoded bits
+         TRACEBACK_DEPTH  : NATURAL := 35;
+-        SOFT_WIDTH       : NATURAL := 3        -- Bits per soft symbol (3, 4, or 8)
++        SOFT_WIDTH       : NATURAL := 3;       -- Bits per soft symbol (3, 4, or 8)
++        WRAP             : NATURAL := 48       -- Extra symbols run before and after the frame (tail-biting)
+     );
+     PORT (
+         clk              : IN  std_logic;
+@@ -206,6 +208,7 @@
+ 
+     CONSTANT NUM_STATES : INTEGER := 64;  -- 2^(K-1) for K=7
+     CONSTANT NUM_SYMBOLS : INTEGER := ENCODED_BITS/2;  -- 1072 symbol pairs
++    CONSTANT NUM_STEPS   : INTEGER := NUM_SYMBOLS + 2*WRAP;  -- the frame is a ring: go round once, plus WRAP at each end
+     
+     -- Metric width needs to accommodate accumulated soft metrics
+     -- Worst case per symbol: 2 * (2^SOFT_WIDTH - 1) = max branch metric
+@@ -213,7 +216,6 @@
+     -- For SOFT_WIDTH=3: max branch = 14, total max = 14*1072 = 15008, needs 14 bits
+     -- For SOFT_WIDTH=8: max branch = 510, total max = 546720, needs 20 bits
+     CONSTANT METRIC_WIDTH : INTEGER := SOFT_WIDTH + 12;  -- Scales with soft width
+-    CONSTANT INF_METRIC : INTEGER := 2**(METRIC_WIDTH-1) - 1;
+     
+     -- Max soft value for this width
+     CONSTANT SOFT_MAX : INTEGER := 2**SOFT_WIDTH - 1;
+@@ -227,7 +229,7 @@
+     SIGNAL metrics_next : metric_array_t := (OTHERS => (OTHERS => '0'));
+ 
+     -- Decision memory in BRAM
+-    CONSTANT DECISION_DEPTH : INTEGER := NUM_SYMBOLS * NUM_STATES;
++    CONSTANT DECISION_DEPTH : INTEGER := NUM_STEPS * NUM_STATES;
+     TYPE decision_mem_t IS ARRAY(0 TO DECISION_DEPTH-1) OF std_logic;
+     SIGNAL decision_mem : decision_mem_t;
+    
+@@ -237,9 +239,9 @@
+     SIGNAL dec_rd_addr : INTEGER RANGE 0 TO DECISION_DEPTH-1;
+     SIGNAL dec_rd_data : std_logic;
+     
+-    SIGNAL time_step : INTEGER RANGE 0 TO NUM_SYMBOLS;
++    SIGNAL time_step : INTEGER RANGE 0 TO NUM_STEPS;
+     SIGNAL state_idx : INTEGER RANGE 0 TO NUM_STATES;
+-    SIGNAL tb_time : INTEGER RANGE -1 TO NUM_SYMBOLS;
++    SIGNAL tb_time : INTEGER RANGE -1 TO NUM_STEPS;
+     SIGNAL tb_state : INTEGER RANGE 0 TO NUM_STATES-1;
+     SIGNAL best_metric : unsigned(METRIC_WIDTH-1 DOWNTO 0);
+     
+@@ -272,27 +274,12 @@
+     ----------------------------------------------------------------------------
+     FUNCTION compute_output(curr_state : INTEGER; input_bit : std_logic) 
+         RETURN std_logic_vector IS
+-        CONSTANT G1_POLY : std_logic_vector(6 DOWNTO 0) := "1111001";  -- 171 octal
+-        CONSTANT G2_POLY : std_logic_vector(6 DOWNTO 0) := "1011011";  -- 133 octal
+-        VARIABLE full_state : std_logic_vector(6 DOWNTO 0);
++        VARIABLE s : std_logic_vector(5 DOWNTO 0);   -- s(k-1) is the input delayed by k
+         VARIABLE g1, g2 : std_logic;
+     BEGIN
+-        full_state := input_bit & std_logic_vector(to_unsigned(curr_state, 6));
+-        
+-        g1 := '0';
+-        FOR i IN 0 TO 6 LOOP
+-            IF G1_POLY(i) = '1' THEN
+-                g1 := g1 XOR full_state(6-i);
+-            END IF;
+-        END LOOP;
+-        
+-        g2 := '0';
+-        FOR i IN 0 TO 6 LOOP
+-            IF G2_POLY(i) = '1' THEN
+-                g2 := g2 XOR full_state(6-i);
+-            END IF;
+-        END LOOP;
+-        
++        s  := std_logic_vector(to_unsigned(curr_state, 6));
++        g1 := input_bit XOR s(0) XOR s(1) XOR s(2) XOR s(5);   -- 171 octal, delays 0,1,2,3,6
++        g2 := input_bit XOR s(1) XOR s(2) XOR s(4) XOR s(5);   -- 133 octal, delays 0,2,3,5,6
+         RETURN g1 & g2;
+     END FUNCTION;
+     
+@@ -343,6 +330,8 @@
+ 
+ BEGIN
+ 
++    ASSERT WRAP <= NUM_SYMBOLS REPORT "WRAP must not be longer than the frame" SEVERITY FAILURE;
++
+     -- BRAM write process
+     PROCESS(clk)
+     BEGIN
+@@ -407,11 +396,7 @@
+                 
+                 WHEN INITIALIZE =>
+                     IF state_idx < NUM_STATES THEN
+-                        IF state_idx = 0 THEN
+-                            metrics_current(state_idx) <= (OTHERS => '0');
+-                        ELSE
+-                            metrics_current(state_idx) <= to_unsigned(INF_METRIC, METRIC_WIDTH);
+-                        END IF;
++                        metrics_current(state_idx) <= (OTHERS => '0');   -- start state unknown: all equal
+                         state_idx <= state_idx + 1;
+                     ELSE
+                         state <= ACS_COMPUTE;
+@@ -420,7 +405,7 @@
+                     END IF;
+                 
+                 WHEN ACS_COMPUTE =>
+-                    IF time_step < NUM_SYMBOLS THEN
++                    IF time_step < NUM_STEPS THEN
+                         IF state_idx < NUM_STATES THEN
+                             -- Butterfly computation
+                             prev_state_0 := state_idx / 2;
+@@ -457,9 +442,9 @@
+                             state_idx <= 0;
+                             time_step <= time_step + 1;
+                             -- Shift right: move to next symbol pair
+-                            g1_soft_sr <= (SOFT_WIDTH-1 DOWNTO 0 => '0') & 
++                            g1_soft_sr <= g1_soft_sr(SOFT_WIDTH-1 DOWNTO 0) &   -- rotate, so the frame repeats
+                                          g1_soft_sr(NUM_SYMBOLS*SOFT_WIDTH-1 DOWNTO SOFT_WIDTH);
+-                            g2_soft_sr <= (SOFT_WIDTH-1 DOWNTO 0 => '0') & 
++                            g2_soft_sr <= g2_soft_sr(SOFT_WIDTH-1 DOWNTO 0) &   -- rotate, so the frame repeats
+                                          g2_soft_sr(NUM_SYMBOLS*SOFT_WIDTH-1 DOWNTO SOFT_WIDTH);
+                         END IF;
+                     ELSE
+@@ -480,9 +465,9 @@
+                         state_idx <= state_idx + 1;
+                     ELSE
+                         tb_state <= best_state_var;
+-                        tb_time <= NUM_SYMBOLS - 1;
++                        tb_time <= NUM_STEPS - 1;
+                         best_metric <= min_metric;
+-                        dec_rd_addr <= (NUM_SYMBOLS-1) * NUM_STATES + best_state_var;
++                        dec_rd_addr <= (NUM_STEPS-1) * NUM_STATES + best_state_var;
+                         state <= TB_FETCH;
+                     END IF;
+                 
+@@ -492,9 +477,13 @@
+                 
+                 WHEN TB_USE =>
+                     -- Cycle 2: Use the fetched decision
+-                    IF tb_time >= 0 THEN
++                    IF tb_time >= WRAP THEN
+                         -- Output decoded bit
+-                        out_buf(tb_time) <= std_logic(to_unsigned(tb_state MOD 2, 1)(0));
++                        IF tb_time < NUM_SYMBOLS THEN
++                            out_buf(tb_time) <= std_logic(to_unsigned(tb_state MOD 2, 1)(0));
++                        ELSIF tb_time < NUM_SYMBOLS + WRAP THEN   -- second pass over the first WRAP symbols
++                            out_buf(tb_time - NUM_SYMBOLS) <= std_logic(to_unsigned(tb_state MOD 2, 1)(0));
++                        END IF;
+                         
+                         -- Move to previous state based on decision
+                         IF dec_rd_data = '0' THEN
+@@ -506,7 +495,7 @@
+                         tb_time <= tb_time - 1;
+                         
+                         -- Fetch next decision (if not done)
+-                        IF tb_time > 0 THEN
++                        IF tb_time > WRAP THEN
+                             IF dec_rd_data = '0' THEN
+                                 dec_rd_addr <= (tb_time-1) * NUM_STATES + (tb_state / 2);
+                             ELSE
