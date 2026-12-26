@@ -2,7 +2,7 @@
 
 Runs ORI's [Opulent Voice](https://github.com/OpenResearchInstitute) modem on any SoapySDR radio (B210, bladeRF, LimeSDR and others), and carries a patch that lets the modem's live receiver work at much weaker signals.
 
-**Status:** tested in simulation and over one 3 m indoor radio path at 925.5 MHz (see `notes/receiver.md`). Voice has not been tried on the air. This is an independent hobby project, not an ORI release.
+**Status:** tested in simulation and over one 3 m indoor radio path at 925.5 MHz, including a headless Raspberry Pi 5 as the receiver. Longer distances and live voice on the air have not been tried. This is an independent hobby project, not an ORI release.
 
 ## Contents
 
@@ -10,6 +10,7 @@ Runs ORI's [Opulent Voice](https://github.com/OpenResearchInstitute) modem on an
 |---|---|
 | `opv-soapy/` | bridge between `opv-modem` and a radio, with a software channel for testing |
 | `patches/` | changes to ORI's `opv-cxx-demod` (commit f12fddf) |
+| `field/` | portable receiver for a Raspberry Pi with a phone page, and remote start/stop of the transmitter ([how to use it](field/README.md)) |
 | `tests/` | `rx_sweep.py`: noise and carrier offset; `rx_bursts.py`: transmissions that stop abruptly |
 | `notes/receiver.md` | what was wrong in the receiver, what changed, what is still open |
 | `get-modem.sh` | fetches ORI's modem and Interlocutor, patches and builds the modem in `build/` |
@@ -32,6 +33,19 @@ Needs a C++17 compiler, `libsoapysdr-dev`, Python 3 and numpy.
 | 4 dB | 0 | 0 | 200 |
 | 3 dB | 0 | 0 | 199 |
 | 2 dB | 0 | 0 | 144 |
+
+## On the air
+
+B210 to bladeRF x40, 3 m apart indoors, with a Raspberry Pi 5 decoding live. Frames received exactly:
+
+| B210 gain setting | no filter (of 200) | 915 MHz band filter on the receiver (of 500) |
+|---|---|---|
+| 24 dB | 83 (42%) | 476 (95%) |
+| 27 dB | 101 (51%) | 500 (100%) |
+| 30 dB | 188 (94%) | 499 (99.8%) |
+| 33 dB | 196 (98%) | 500 (100%) |
+
+Strong cell and TV signals were most likely overloading the bladeRF, so a filter is well worth having. Details, and a comparison with ORI's receivers on the same recordings, are in [notes/receiver.md](notes/receiver.md).
 
 ## Transmitting
 

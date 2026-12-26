@@ -1,0 +1,15 @@
+# Change user1 and the paths to yours, then copy to /etc/systemd/system/ and enable it.
+[Unit]
+Description=Opulent Voice portable receiver and phone page
+After=network.target
+
+[Service]
+User=user1
+WorkingDirectory=/home/user1/opv-soapy/field
+ExecStart=/usr/bin/python3 /home/user1/opv-soapy/field/pi_station.py
+Restart=always
+RestartSec=5
+KillSignal=SIGINT
+
+[Install]
+WantedBy=multi-user.target

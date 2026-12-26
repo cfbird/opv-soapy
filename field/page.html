@@ -1,0 +1,36 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Blade receiver</title>
+<style>
+:root{color-scheme:light dark;--g:#16794a;--r:#b3261e;--y:#8a5a00}
+@media(prefers-color-scheme:dark){:root{--g:#5fd39a;--r:#ff8a80;--y:#ffc861}}
+body{font:18px/1.4 system-ui,sans-serif;margin:0 auto;max-width:34rem;padding:1rem}
+#big{font-size:4.5rem;font-weight:700;line-height:1;margin:.5rem 0 0;font-variant-numeric:tabular-nums}
+.ok{color:var(--g)}.bad{color:var(--r)}.mid{color:var(--y)}
+table{width:100%;border-collapse:collapse;margin:1rem 0}td{padding:.4rem 0;border-top:1px solid #8884}td:last-child{text-align:right;font-variant-numeric:tabular-nums}
+button,select,input{font:inherit;min-height:3rem;border-radius:.5rem;border:1px solid #8888;padding:0 .8rem;box-sizing:border-box}
+.row{display:flex;gap:.6rem;margin:.6rem 0}.row>*{flex:1;min-width:0}
+#stop{background:#b3261e;color:#fff;border:0;font-weight:700}#start{background:#16794a;color:#fff;border:0;font-weight:700}
+#msg{min-height:1.5rem}h2{font-size:1.1rem;margin:1.5rem 0 .3rem}
+</style>
+<div id="big">–</div><div id="sub">Loading</div>
+<h2>Transmitter at home</h2><div id="home">–</div>
+<div class="row"><label>Power <select id="gain"></select></label></div>
+<div class="row"><button id="start">Start</button><button id="stop">Stop</button></div>
+<h2>Mark this spot</h2><div class="row"><input id="note" placeholder="Where are you?" maxlength="200"><button id="mark" style="flex:0 0 6rem">Mark</button></div>
+<div id="msg" role="status"></div>
+<table id="t"></table>
+<script>
+const $=i=>document.getElementById(i);let filled=0;
+const ago=s=>s==null?"never":s<90?Math.round(s)+" s ago":Math.round(s/60)+" min ago";
+async function post(u,d){try{const r=await fetch(u,{method:"POST",headers:{"X-Field":"1","Content-Type":"application/json"},body:JSON.stringify(d)});const j=await r.json();if(!r.ok)throw Error(j.error);return j}catch(e){$("msg").textContent="Failed: "+e.message;throw e}}
+$("start").onclick=()=>post("/cmd",{run:true,gain:+$("gain").value}).then(()=>$("msg").textContent="Start requested");
+$("stop").onclick=()=>post("/cmd",{run:false}).then(()=>$("msg").textContent="Stop requested");
+$("mark").onclick=()=>post("/mark",{note:$("note").value}).then(j=>{$("msg").textContent="Saved as mark "+j.n;$("note").value=""});
+async function tick(){let s;try{const c=new AbortController();setTimeout(()=>c.abort(),4000);s=await(await fetch("/status",{signal:c.signal})).json()}catch(e){$("big").textContent="–";$("big").className="bad";$("sub").textContent="No contact with the Pi";return}
+if(!filled){for(let g=0;g<=s.max_gain;g+=5)$("gain").add(new Option(g,g));$("gain").value=Math.min(30,s.max_gain);filled=1}
+const w=s.window,p=w?Math.min(100,Math.round(100*w[0]/w[1])):null;$("big").textContent=p==null?"–":p+"%";$("big").className=p==null?"":p>=95?"ok":p>=50?"mid":"bad";
+$("sub").textContent=w?`${w[0]} of ${w[1]} frames received exactly, last 30 s`:"No transmission in the last 30 s";
+const h=s.home,on=h.age!=null&&h.age<10;$("home").textContent=!on?"Not connected"+(h.age!=null?" (last contact "+ago(h.age)+")":""):h.state+(h.dry?" (dry run)":"")+(h.state=="transmitting"?`, power ${h.gain}, ${Math.floor(h.left/60)}:${String(h.left%60).padStart(2,"0")} left`:"");$("home").className=!on?"bad":h.state=="transmitting"?"ok":"";
+const rows=[["Last frame heard",ago(s.heard)],["Test frames received exactly",s.good],["Other frames (sign-off or damaged)",s.other],["Signal plus noise",s.level==null?"–":s.level+" dBFS"],["Receiver",s.radio+", "+s.freq+" MHz"],["Samples lost (events)",s.overruns],["Pi temperature",s.temp==null?"–":s.temp.toFixed(0)+" °C"],["Supply",s.volts==null?"–":s.volts.toFixed(2)+" V"+(s.throttled&&s.throttled!="0x0"?", LOW POWER WARNING":"")],["Marks saved",s.marks]];
+$("t").replaceChildren(...rows.map(r=>{const e=document.createElement("tr");r.forEach(x=>e.insertCell().textContent=x);return e}))}
+tick();setInterval(tick,2000);
+</script></html>
